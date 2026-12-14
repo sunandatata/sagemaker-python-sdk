@@ -305,6 +305,77 @@ class TestAIRHub:
         )
 
     @patch("sagemaker.ai_registry.air_hub.boto3")
+    def test_list_hub_content_versions_follows_next_token(self, mock_boto3):
+        """Every page is read, not only the first one."""
+        mock_client = MagicMock()
+        mock_boto3.client.return_value = mock_client
+        mock_client.list_hub_content_versions.side_effect = [
+            {
+                "HubContentSummaries": [
+                    {"HubContentVersion": "3.0.0"},
+                    {"HubContentVersion": "2.0.0"},
+                ],
+                "NextToken": "page-2",
+            },
+            {"HubContentSummaries": [{"HubContentVersion": "1.0.0"}]},
+        ]
+
+        AIRHub._sagemaker_client = mock_client
+        AIRHub.hubName = "test-hub"
+
+        result = AIRHub.list_hub_content_versions("DataSet", "test-dataset")
+
+        assert [v["HubContentVersion"] for v in result] == ["3.0.0", "2.0.0", "1.0.0"]
+        assert mock_client.list_hub_content_versions.call_count == 2
+        mock_client.list_hub_content_versions.assert_called_with(
+            HubName="test-hub",
+            HubContentType="DataSet",
+            HubContentName="test-dataset",
+            NextToken="page-2",
+        )
+
+    @patch("sagemaker.ai_registry.air_hub.boto3")
+    def test_list_hub_content_versions_uses_session_client_for_every_page(self, mock_boto3):
+        """A caller's session client is used for the later pages too."""
+        session = MagicMock()
+        session.sagemaker_client.list_hub_content_versions.side_effect = [
+            {"HubContentSummaries": [{"HubContentVersion": "2.0.0"}], "NextToken": "t"},
+            {"HubContentSummaries": [{"HubContentVersion": "1.0.0"}], "NextToken": ""},
+        ]
+        default_client = MagicMock()
+        AIRHub._sagemaker_client = default_client
+        AIRHub.hubName = "test-hub"
+
+        result = AIRHub.list_hub_content_versions("DataSet", "test-dataset", session=session)
+
+        assert [v["HubContentVersion"] for v in result] == ["2.0.0", "1.0.0"]
+        assert session.sagemaker_client.list_hub_content_versions.call_count == 2
+        default_client.list_hub_content_versions.assert_not_called()
+
+    @patch("sagemaker.ai_registry.air_hub.boto3")
+    def test_delete_by_name_deletes_versions_on_later_pages(self, mock_boto3):
+        """Deleting every version must also reach versions past the first page."""
+        from sagemaker.ai_registry.dataset import DataSet
+
+        mock_client = MagicMock()
+        mock_boto3.client.return_value = mock_client
+        mock_client.list_hub_content_versions.side_effect = [
+            {"HubContentSummaries": [{"HubContentVersion": "2.0.0"}], "NextToken": "page-2"},
+            {"HubContentSummaries": [{"HubContentVersion": "1.0.0"}]},
+        ]
+        mock_client.delete_hub_content.return_value = {}
+
+        AIRHub._sagemaker_client = mock_client
+        AIRHub.hubName = "test-hub"
+
+        assert DataSet.delete_by_name("test-dataset") is True
+
+        deleted = [
+            c.kwargs["HubContentVersion"] for c in mock_client.delete_hub_content.call_args_list
+        ]
+        assert deleted == ["2.0.0", "1.0.0"]
+
+    @patch("sagemaker.ai_registry.air_hub.boto3")
     def test_delete_hub_content(self, mock_boto3):
         mock_client = MagicMock()
         mock_boto3.client.return_value = mock_client
