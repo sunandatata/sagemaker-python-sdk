@@ -349,6 +349,8 @@ class AIRHub:
     ):
         """List all versions of a hub content.
 
+        Follows ``NextToken`` until the last page, so every version is returned.
+
         Args:
             hub_content_type: Type of hub content
             hub_content_name: Name of the hub content
@@ -366,7 +368,14 @@ class AIRHub:
             "HubContentType": hub_content_type,
             "HubContentName": hub_content_name,
         }
-        return client.list_hub_content_versions(**request).get("HubContentSummaries", [])
+        summaries = []
+        while True:
+            response = client.list_hub_content_versions(**request)
+            summaries.extend(response.get("HubContentSummaries", []))
+            next_token = response.get("NextToken")
+            if not next_token:
+                return summaries
+            request["NextToken"] = next_token
 
     @classmethod
     @_telemetry_emitter(feature=Feature.MODEL_CUSTOMIZATION, func_name="AIRHub.delete_hub_content")
